@@ -11,6 +11,7 @@
 | 当前版本 | v1.0.0 |
 | 作者 | 羊阿闹 |
 | GitHub 仓库 | <https://github.com/Natsusomekeishi/bilibili-cover-stats> |
+| Greasy Fork | <https://greasyfork.org/zh-CN/scripts/612758> |
 | B 站主页 | <https://space.bilibili.com/23785358> |
 | 适用站点 | `www.bilibili.com`、`search.bilibili.com`、`space.bilibili.com` |
 | 开源协议 | [GPL-3.0-or-later](./LICENSE) |
@@ -45,6 +46,14 @@
 | BewlyBewly 切换回「BiliBili 原版首页」 | iframe 内的原版首页 | 支持（脚本不再限制只在顶层窗口运行） |
 
 ## 安装
+
+### 方式一：从 Greasy Fork 安装（推荐）
+
+1. 安装任意用户脚本管理器，例如 [Tampermonkey](https://www.tampermonkey.net/) 或 Violentmonkey。
+2. 打开 [Greasy Fork 脚本页](https://greasyfork.org/zh-CN/scripts/612758)，点击「安装此脚本」。
+3. 打开 <https://www.bilibili.com/>，脚本自动运行。
+
+### 方式二：从 GitHub 安装
 
 1. 安装任意用户脚本管理器，例如 [Tampermonkey](https://www.tampermonkey.net/) 或 Violentmonkey。
 2. 点击 [安装脚本](https://raw.githubusercontent.com/Natsusomekeishi/bilibili-cover-stats/main/bilibili-cover-stats.user.js)，在脚本管理器弹窗中点击「安装」。
@@ -92,6 +101,8 @@
 ## 更新日志
 
 ### v1.0.0
+
+- 已发布至 Greasy Fork：<https://greasyfork.org/zh-CN/scripts/612758>
 
 - 角标改挂在卡片根节点并按封面位置定位：鼠标悬停在角标上不再触发封面悬停（视频播放预览、稍后再看浮标等）
 - 窗口尺寸变化时自动重新对齐角标位置
