@@ -789,7 +789,6 @@
               <input type="range" data-key="opacity" min="0.3" max="1" step="0.02">
               <span class="opacity-val"></span>
             </div>
-            <div class="hint">互动率 =（点赞 + 投币 + 收藏 + 评论 + 分享 + 弹幕）÷ 播放量。</div>
           </section>
 
           <section>
