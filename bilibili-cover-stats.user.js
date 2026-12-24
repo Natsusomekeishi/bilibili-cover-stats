@@ -352,6 +352,10 @@
     }
 
     const built = buildBadge(info, data);
+    if (!built.html) {
+      badge.remove();
+      return;
+    }
     badge.dataset.pos = config.position;
     badge.style.opacity = String(config.opacity);
     badge.classList.toggle('bcs-invalid', built.invalid);
@@ -493,6 +497,13 @@
     scanning = true;
     try {
       ensureStyle();
+      // 卡片被替换成广告等没有数据的形态时，清掉残留角标
+      document.querySelectorAll('.bcs-badge').forEach((badge) => {
+        const card = badge.closest('.bili-video-card, .video-card');
+        if (!card || (!card.querySelector('.bili-video-card__stats--item') && !card.querySelector('.video-stat'))) {
+          badge.remove();
+        }
+      });
       document.querySelectorAll('.bili-video-card, .video-card').forEach(processCard);
     } finally {
       scanning = false;
