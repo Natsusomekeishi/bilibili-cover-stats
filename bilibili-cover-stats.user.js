@@ -36,7 +36,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.5.0';
+  const VERSION = '0.5.1';
   const AUTHOR = '羊阿闹';
   const AUTHOR_URL = 'https://space.bilibili.com/23785358';
   const CONFIG_KEY = 'bcs:config';
@@ -45,7 +45,7 @@
   const CACHE_MAX = 400;
   const API_GAP = 420;
   const API_TIMEOUT = 8000;
-  const CONFIG_VERSION = 3;
+  const CONFIG_VERSION = 4;
 
   const DEFAULT_FIELDS = {
     play: true,
@@ -58,11 +58,12 @@
     ratio: true
   };
 
-  const DEFAULT_POSITIONS = {
-    leftTop: true,
-    rightTop: true,
-    leftBottom: true,
-    rightBottom: true
+  const DEFAULT_PAGES = {
+    home: true,
+    search: true,
+    popular: true,
+    video: true,
+    space: true
   };
 
   const DEFAULTS = {
@@ -71,7 +72,8 @@
     useApi: true,
     markInvalid: true,
     fields: Object.assign({}, DEFAULT_FIELDS),
-    positions: Object.assign({}, DEFAULT_POSITIONS),
+    pages: Object.assign({}, DEFAULT_PAGES),
+    position: 'left-top',
     opacity: 0.88
   };
 
@@ -122,14 +124,15 @@
         useApi: true,
         markInvalid: true,
         fields: Object.assign({}, DEFAULT_FIELDS),
-        positions: Object.assign({}, DEFAULT_POSITIONS),
+        pages: Object.assign({}, DEFAULT_PAGES),
+        position: 'left-top',
         opacity: DEFAULTS.opacity,
         cfgVersion: CONFIG_VERSION
       };
     }
     const cfg = Object.assign({}, DEFAULTS, saved);
     cfg.fields = Object.assign({}, DEFAULT_FIELDS, saved.fields || {});
-    cfg.positions = Object.assign({}, DEFAULT_POSITIONS, saved.positions || {});
+    cfg.pages = Object.assign({}, DEFAULT_PAGES, saved.pages || {});
     cfg.useApi = true;
     cfg.markInvalid = true;
     cfg.cfgVersion = CONFIG_VERSION;
@@ -221,6 +224,19 @@
 
   function getExtraRoots() {
     return config.bewlyAdapter ? getBewlyRoots() : [];
+  }
+
+  // 当前页面类型，用于「显示页面」多选开关
+  function getPageKind() {
+    const host = location.hostname;
+    const path = location.pathname;
+    if (host === 'search.bilibili.com') return 'search';
+    if (host === 'space.bilibili.com') return 'space';
+    if (host === 'www.bilibili.com' || host === 'bilibili.com') {
+      if (path.indexOf('/v/popular') === 0) return 'popular';
+      if (path.indexOf('/video/') === 0 || path.indexOf('/bangumi/') === 0 || path.indexOf('/list/') === 0) return 'video';
+    }
+    return 'home';
   }
 
   function eachRoot(fn) {
@@ -316,10 +332,10 @@
    * ======================================================================= */
   const STYLE_ID = 'bcs-style';
   const POSITIONS = [
-    { key: 'leftTop', pos: 'left-top', label: '左上角' },
-    { key: 'rightTop', pos: 'right-top', label: '右上角' },
-    { key: 'leftBottom', pos: 'left-bottom', label: '左下角' },
-    { key: 'rightBottom', pos: 'right-bottom', label: '右下角' }
+    { pos: 'left-top', label: '左上角' },
+    { pos: 'right-top', label: '右上角' },
+    { pos: 'left-bottom', label: '左下角' },
+    { pos: 'right-bottom', label: '右下角' }
   ];
   const CSS = `
     .bcs-badge {
@@ -460,37 +476,33 @@
     if (!cover) return;
     ensureStyle(cover.getRootNode && cover.getRootNode());
 
+    const pos = POSITIONS.some((p) => p.pos === config.position) ? config.position : 'left-top';
     const built = buildBadge(info, data);
-    const coverPosition = getComputedStyle(cover).position;
-
-    POSITIONS.forEach((p) => {
-      const existing = cover.querySelector(`:scope > .bcs-badge[data-pos="${p.pos}"]`);
-      if (!config.positions[p.key] || !built.html) {
-        if (existing) existing.remove();
-        return;
-      }
-      let badge = existing;
-      if (!badge) {
-        if (coverPosition === 'static') cover.style.position = 'relative';
-        badge = document.createElement('div');
-        badge.className = 'bcs-badge';
-        badge.dataset.pos = p.pos;
-        badge.setAttribute('aria-hidden', 'true');
-        badge.innerHTML = '<span class="bcs-track"></span>';
-        bindBadgeHover(badge);
-        cover.appendChild(badge);
-      }
-      const track = badge.querySelector('.bcs-track');
-      if (track) track.innerHTML = built.html;
-      badge.style.opacity = String(config.opacity);
-      badge.style.removeProperty('--bcs-shift');
-      badge.classList.remove('bcs-overflow');
-      badge.classList.toggle('bcs-invalid', built.invalid);
-      badge.classList.toggle('bcs-loading', !!(config.useApi && info.bvid && !data.api));
-      if (built.invalid) badge.title = '该视频已失效或不可见';
-      else if (data.api && data.api.owner) badge.title = `UP 主：${data.api.owner}`;
-      else badge.title = '';
-    });
+    let badge = cover.querySelector(':scope > .bcs-badge');
+    if (!built.html) {
+      if (badge) badge.remove();
+      return;
+    }
+    if (!badge) {
+      if (getComputedStyle(cover).position === 'static') cover.style.position = 'relative';
+      badge = document.createElement('div');
+      badge.className = 'bcs-badge';
+      badge.setAttribute('aria-hidden', 'true');
+      badge.innerHTML = '<span class="bcs-track"></span>';
+      bindBadgeHover(badge);
+      cover.appendChild(badge);
+    }
+    badge.dataset.pos = pos;
+    const track = badge.querySelector('.bcs-track');
+    if (track) track.innerHTML = built.html;
+    badge.style.opacity = String(config.opacity);
+    badge.style.removeProperty('--bcs-shift');
+    badge.classList.remove('bcs-overflow');
+    badge.classList.toggle('bcs-invalid', built.invalid);
+    badge.classList.toggle('bcs-loading', !!(config.useApi && info.bvid && !data.api));
+    if (built.invalid) badge.title = '该视频已失效或不可见';
+    else if (data.api && data.api.owner) badge.title = `UP 主：${data.api.owner}`;
+    else badge.title = '';
   }
 
   /* =========================================================================
@@ -623,6 +635,10 @@
 
   function scan() {
     if (!config.enabled || scanning || !document.body) return;
+    if (!config.pages[getPageKind()]) {
+      clearBadges();
+      return;
+    }
     scanning = true;
     try {
         eachRoot((root) => {
@@ -709,27 +725,7 @@
     .primary { background: #00a1d6; border-color: #00a1d6; color: #fff; }
     .primary:hover { background: #00b5e5; }
     .hint { color: #9499a0; font-size: 12px; margin-top: 6px; }
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-    .chip {
-      display: inline-block; padding: 2px 9px; border-radius: 999px;
-      background: #f1f3f5; color: #4f5560; font-size: 12px;
-    }
     .status { color: #00a1d6; font-size: 12px; min-height: 16px; }
-    .msel { position: relative; display: inline-block; }
-    .msel-btn {
-      border: 1px solid #e3e5e7; background: #fff; color: #18191c;
-      border-radius: 6px; padding: 3px 8px; font: inherit; cursor: pointer;
-      min-width: 190px; text-align: left;
-    }
-    .msel-btn:hover { background: #f6f7f8; }
-    .msel-caret { float: right; color: #9499a0; margin-left: 6px; }
-    .msel-pop {
-      display: none; position: absolute; top: calc(100% + 4px); left: 0; z-index: 10;
-      background: #fff; border: 1px solid #e3e5e7; border-radius: 8px;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, .12); padding: 6px 10px; min-width: 160px;
-    }
-    .msel-pop.open { display: block; }
-    .msel-pop label.row { padding: 4px 0; white-space: nowrap; }
   `;
 
   function openConfig() {
@@ -759,28 +755,21 @@
           </section>
 
           <section>
-            <h4>位置与适配</h4>
-            <div class="inline">
-              <span>角标位置</span>
-              <div class="msel">
-                <button class="msel-btn" type="button" data-act="pos-toggle">
-                  <span class="msel-label"></span><span class="msel-caret">▾</span>
-                </button>
-                <div class="msel-pop">
-                  <label class="row"><input type="checkbox" data-pos="leftTop">左上角</label>
-                  <label class="row"><input type="checkbox" data-pos="rightTop">右上角</label>
-                  <label class="row"><input type="checkbox" data-pos="leftBottom">左下角</label>
-                  <label class="row"><input type="checkbox" data-pos="rightBottom">右下角</label>
-                </div>
-              </div>
+            <h4>位置与显示页面</h4>
+            <div class="inline"><span>角标位置</span>
+              <select data-key="position">
+                <option value="left-top">左上角</option>
+                <option value="right-top">右上角</option>
+                <option value="left-bottom">左下角</option>
+                <option value="right-bottom">右下角</option>
+              </select>
             </div>
-            <div class="chips">
-              <span class="chip">首页</span>
-              <span class="chip">搜索</span>
-              <span class="chip">热门</span>
-              <span class="chip">视频页推荐</span>
-              <span class="chip">UP 主空间</span>
-              <span class="chip">BewlyBewly</span>
+            <div class="grid" style="margin-top:6px">
+              <label class="row"><input type="checkbox" data-page="home">首页</label>
+              <label class="row"><input type="checkbox" data-page="search">搜索</label>
+              <label class="row"><input type="checkbox" data-page="popular">热门</label>
+              <label class="row"><input type="checkbox" data-page="video">视频页推荐</label>
+              <label class="row"><input type="checkbox" data-page="space">UP 主空间</label>
             </div>
           </section>
 
@@ -837,14 +826,6 @@
       }
     }
 
-    function updateMselLabel() {
-      const selected = POSITIONS.filter((p) => {
-        const cb = $(`input[data-pos="${p.key}"]`);
-        return cb && cb.checked;
-      }).map((p) => p.label);
-      $('.msel-label').textContent = selected.length ? selected.join(' / ') : '未选择';
-    }
-
     function updateCounter() {
       const el = $('.counter');
       if (el) el.textContent = `已累计读取 ${totalReads.toLocaleString()} 次视频数据。`;
@@ -859,19 +840,19 @@
       $$('input[data-field]').forEach((el) => {
         el.checked = !!config.fields[el.dataset.field];
       });
-      $$('input[data-pos]').forEach((el) => {
-        el.checked = !!config.positions[el.dataset.pos];
+      $$('input[data-page]').forEach((el) => {
+        el.checked = !!config.pages[el.dataset.page];
       });
+      $('select[data-key="position"]').value = config.position;
       $('input[data-key="opacity"]').value = String(config.opacity);
       opacityVal.textContent = `${Math.round(config.opacity * 100)}%`;
-      updateMselLabel();
       updateCounter();
     }
 
     function collect() {
       const next = Object.assign({}, config, {
         fields: Object.assign({}, config.fields),
-        positions: Object.assign({}, config.positions)
+        pages: Object.assign({}, config.pages)
       });
       $$('input[data-key]').forEach((el) => {
         const key = el.dataset.key;
@@ -880,9 +861,10 @@
       $$('input[data-field]').forEach((el) => {
         next.fields[el.dataset.field] = el.checked;
       });
-      $$('input[data-pos]').forEach((el) => {
-        next.positions[el.dataset.pos] = el.checked;
+      $$('input[data-page]').forEach((el) => {
+        next.pages[el.dataset.page] = el.checked;
       });
+      next.position = $('select[data-key="position"]').value;
       next.opacity = parseFloat($('input[data-key="opacity"]').value) || DEFAULTS.opacity;
       next.useApi = true;
       next.markInvalid = true;
@@ -913,18 +895,6 @@
 
     $('input[data-key="opacity"]').addEventListener('input', (e) => {
       opacityVal.textContent = `${Math.round(parseFloat(e.target.value) * 100)}%`;
-    });
-
-    $$('input[data-pos]').forEach((el) => el.addEventListener('change', updateMselLabel));
-
-    const mselBtn = $('.msel-btn');
-    const mselPop = $('.msel-pop');
-    mselBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      mselPop.classList.toggle('open');
-    });
-    shadow.addEventListener('click', (e) => {
-      if (!e.target.closest || !e.target.closest('.msel')) mselPop.classList.remove('open');
     });
 
     shadow.querySelector('.close').addEventListener('click', closeConfig);
