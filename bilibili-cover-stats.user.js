@@ -184,6 +184,7 @@
    * 3. 卡片识别
    * ======================================================================= */
   const cardData = new WeakMap();
+    const CARD_SELECTOR = '.bili-video-card, .video-card, .video-page-card-small';
 
   function getCover(card) {
     const selectors = [
@@ -191,6 +192,8 @@
       '.bili-video-card__wrap a[href*="/video/"]',
       '.bili-video-card__cover a[href*="/video/"]',
       '.video-card__content > a[href*="/video/"]',
+        '.pic a.video-awesome-img',
+        '.video-page-card-small a[href*="/video/"]',
       'a[href*="/video/"]'
     ];
     for (const sel of selectors) {
@@ -224,6 +227,14 @@
         out.danmaku = tokens[1] || '';
       }
     }
+      const pi = card.querySelector('.playinfo');
+      if (pi) {
+        const tokens = (pi.textContent || '').trim().split(/\s+/).filter(Boolean);
+        out.play = tokens[0] || out.play;
+        out.danmaku = tokens[1] || out.danmaku;
+        const d = card.querySelector('.duration');
+        if (d) out.duration = (d.textContent || '').trim();
+      }
     return out;
   }
 
@@ -243,7 +254,7 @@
       cover,
       bvid: m ? m[0] : null,
       dom,
-      hasNativeDuration: !!card.querySelector('.bili-video-card__stats__duration')
+      hasNativeDuration: !!card.querySelector('.bili-video-card__stats__duration, .video-page-card-small .duration')
     };
   }
 
@@ -277,6 +288,10 @@
     .bcs-item { display: inline-flex; align-items: center; gap: 3px; }
     .bcs-ico { opacity: .75; font-size: 11px; }
     .bcs-badge.bcs-invalid { background: rgba(196, 32, 32, .86); }
+    .video-page-card-small .bcs-badge {
+      font-size: 11px; gap: 4px; padding: 2px 6px;
+      max-width: calc(100% - 12px); overflow: hidden;
+    }
     @keyframes bcs-pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
     .bcs-loading .bcs-val { animation: bcs-pulse 1s ease-in-out infinite; }
   `;
@@ -499,12 +514,17 @@
       ensureStyle();
       // 卡片被替换成广告等没有数据的形态时，清掉残留角标
       document.querySelectorAll('.bcs-badge').forEach((badge) => {
-        const card = badge.closest('.bili-video-card, .video-card');
-        if (!card || (!card.querySelector('.bili-video-card__stats--item') && !card.querySelector('.video-stat'))) {
+              const card = badge.closest('.bili-video-card, .video-card, .video-page-card-small');
+              if (
+                !card ||
+                (!card.querySelector('.bili-video-card__stats--item') &&
+                  !card.querySelector('.video-stat') &&
+                  !card.querySelector('.playinfo'))
+              ) {
           badge.remove();
         }
       });
-      document.querySelectorAll('.bili-video-card, .video-card').forEach(processCard);
+            document.querySelectorAll(CARD_SELECTOR).forEach(processCard);
     } finally {
       scanning = false;
     }
@@ -539,7 +559,7 @@
   function applySort() {
     if (!config.enabled || config.sortBy === 'none') return 0;
     const groups = new Map();
-    document.querySelectorAll('.bili-video-card, .video-card').forEach((card) => {
+        document.querySelectorAll(CARD_SELECTOR).forEach((card) => {
       let unit = card;
       const parent = card.parentElement;
       if (parent && /(^|\s)col_/.test(parent.className)) unit = parent;
@@ -554,7 +574,7 @@
     groups.forEach((units, container) => {
       if (units.length < 3) return;
       const scored = units.map((u) => {
-        const card = u.matches('.bili-video-card, .video-card') ? u : u.querySelector('.bili-video-card, .video-card');
+            const card = u.matches(CARD_SELECTOR) ? u : u.querySelector(CARD_SELECTOR);
         return { unit: u, card, value: card ? metricOf(card) : null };
       });
       // 数据缺失的卡片排在最后，而不是放弃整个列表
