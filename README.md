@@ -8,7 +8,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 脚本名称 | B站封面外显数据增强 |
-| 当前版本 | v0.2.0 |
+| 当前版本 | v0.3.0 |
 | 作者 | 羊阿闹 |
 | GitHub 仓库 | <https://github.com/Natsusomekeishi/bilibili-cover-stats> |
 | B 站主页 | <https://space.bilibili.com/23785358> |
@@ -35,7 +35,8 @@
 | 搜索结果 | `.bili-video-card`（含 `.col_*` 栅格） | 支持，可重排 |
 | 热门 | `.video-card` | 支持 |
 | 视频页右侧相关推荐 | `.video-page-card-small` | 支持（小卡最多显示 2 项） |
-| UP 主空间投稿 | `.bili-cover-card` | 跳过（数据本就在封面上，避免重复） |
+| UP 主空间投稿 | `.bili-video-card` + `.bili-cover-card` | 支持，角标自动移到顶部，避开封面自带的底部统计 |
+| BewlyBewly 改造后的首页 / 搜索等 | shadow DOM 内的 `.video-card` | 支持（自动进入 `#bewly` 的 shadow DOM 扫描与注入样式） |
 
 ## 安装
 
@@ -80,6 +81,11 @@
 - `LICENSE` —— GPL-3.0 开源协议全文
 
 ## 更新日志
+
+### v0.3.0
+
+- 兼容 BewlyBewly：自动进入 `#bewly` 的 shadow DOM 扫描卡片、注入样式并监听变化
+- 支持 UP 主空间投稿卡片（`.bili-cover-card`）；封面自带底部统计时角标自动移到顶部，避免重叠
 
 ### v0.2.0
 
