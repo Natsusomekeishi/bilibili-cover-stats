@@ -2,8 +2,8 @@
 // @name         B站封面外显数据增强
 // @name:zh-CN   B站封面外显数据增强
 // @namespace    https://github.com/Natsusomekeishi/bilibili-cover-stats
-// @version      0.4.0
-// @description  在 B 站首页、搜索、热门、空间等列表卡片的封面左上角叠加点赞、投币、收藏等数据，兼容 BewlyBewly；可在脚本管理器菜单「设置」中配置。
+// @version      0.5.0
+// @description  在 B 站首页、搜索、热门、空间等列表卡片的封面角标叠加播放、弹幕、点赞、投币、收藏、评论、分享、互动率等数据，兼容 BewlyBewly；可在脚本管理器菜单「设置」中配置。
 // @author       羊阿闹
 // @homepageURL  https://github.com/Natsusomekeishi/bilibili-cover-stats
 // @supportURL   https://github.com/Natsusomekeishi/bilibili-cover-stats/issues
@@ -27,16 +27,16 @@
  * 协议：GPL-3.0-or-later
  *
  * 功能：
- *   · 在列表卡片封面左上角叠加「赞 · 币 · 藏」等数据角标
- *   · 数据优先读页面已有的统计文本，并用 B 站 web 接口补全点赞/投币/收藏/赞播比/失效状态
- *   · 兼容 BewlyBewly（含 shadow DOM 与原版首页 iframe）
+ *   · 在列表卡片封面角标叠加播放、弹幕、点赞/投币/收藏/评论/分享/互动率等数据
+ *   · 数据优先读页面已有的统计文本，并用 B 站 web 接口补全点赞/投币/收藏/评论/分享/互动率/失效状态
+ *   · 兼容 BewlyBewly（含 shadow DOM 与原版首页 iframe），提供独立开关
  *   · 脚本管理器菜单「设置」打开配置窗口
  */
 
 (function () {
   'use strict';
 
-  const VERSION = '0.4.0';
+  const VERSION = '0.5.0';
   const AUTHOR = '羊阿闹';
   const AUTHOR_URL = 'https://space.bilibili.com/23785358';
   const CONFIG_KEY = 'bcs:config';
@@ -45,22 +45,33 @@
   const CACHE_MAX = 400;
   const API_GAP = 420;
   const API_TIMEOUT = 8000;
-  const CONFIG_VERSION = 2;
+  const CONFIG_VERSION = 3;
+
+  const DEFAULT_FIELDS = {
+    play: true,
+    danmaku: true,
+    like: true,
+    coin: true,
+    favorite: true,
+    reply: true,
+    share: true,
+    ratio: true
+  };
+
+  const DEFAULT_POSITIONS = {
+    leftTop: true,
+    rightTop: true,
+    leftBottom: true,
+    rightBottom: true
+  };
 
   const DEFAULTS = {
     enabled: true,
+    bewlyAdapter: true,
     useApi: true,
     markInvalid: true,
-    fields: {
-      play: false,
-      danmaku: false,
-      like: true,
-      coin: true,
-      favorite: true,
-      ratio: false,
-      duration: false
-    },
-    position: 'left-top',
+    fields: Object.assign({}, DEFAULT_FIELDS),
+    positions: Object.assign({}, DEFAULT_POSITIONS),
     opacity: 0.88
   };
 
@@ -104,20 +115,21 @@
 
   function mergeConfig(saved) {
     if (!saved || saved.cfgVersion !== CONFIG_VERSION) {
-      // 旧版配置（含已移除的排序、不同默认显示项）直接迁移到新默认值，仅保留启用开关
+      // 旧版配置直接迁移到新默认值，仅保留启用开关
       return {
         enabled: saved && typeof saved.enabled === 'boolean' ? saved.enabled : DEFAULTS.enabled,
+        bewlyAdapter: true,
         useApi: true,
         markInvalid: true,
-        fields: Object.assign({}, DEFAULTS.fields),
-        position: 'left-top',
+        fields: Object.assign({}, DEFAULT_FIELDS),
+        positions: Object.assign({}, DEFAULT_POSITIONS),
         opacity: DEFAULTS.opacity,
         cfgVersion: CONFIG_VERSION
       };
     }
     const cfg = Object.assign({}, DEFAULTS, saved);
-    cfg.fields = Object.assign({}, DEFAULTS.fields, saved.fields || {});
-    cfg.position = 'left-top';
+    cfg.fields = Object.assign({}, DEFAULT_FIELDS, saved.fields || {});
+    cfg.positions = Object.assign({}, DEFAULT_POSITIONS, saved.positions || {});
     cfg.useApi = true;
     cfg.markInvalid = true;
     cfg.cfgVersion = CONFIG_VERSION;
@@ -125,6 +137,18 @@
   }
 
   let config = mergeConfig(readStore(CONFIG_KEY, null));
+
+  const COUNT_KEY = 'bcs:count';
+  let totalReads = Number(readStore(COUNT_KEY, 0)) || 0;
+
+  function saveReads() {
+    writeStore(COUNT_KEY, totalReads);
+  }
+
+  function bumpReads(n) {
+    totalReads += n == null ? 1 : n;
+    saveReads();
+  }
 
   let cache = readStore(CACHE_KEY, {}) || {};
   let cacheDirty = false;
@@ -187,12 +211,16 @@
   const cardData = new WeakMap();
   const CARD_SELECTOR = '.bili-video-card, .video-card, .video-page-card-small';
 
-  // BewlyBewly 等扩展会把界面渲染到自己的 shadow DOM 里
-  function getExtraRoots() {
+  // BewlyBewly 会把界面渲染到自己的 shadow DOM 里
+  function getBewlyRoots() {
     const roots = [];
     const bewly = document.getElementById('bewly');
     if (bewly && bewly.shadowRoot) roots.push(bewly.shadowRoot);
     return roots;
+  }
+
+  function getExtraRoots() {
+    return config.bewlyAdapter ? getBewlyRoots() : [];
   }
 
   function eachRoot(fn) {
@@ -287,20 +315,26 @@
    * 4. 角标渲染
    * ======================================================================= */
   const STYLE_ID = 'bcs-style';
+  const POSITIONS = [
+    { key: 'leftTop', pos: 'left-top', label: '左上角' },
+    { key: 'rightTop', pos: 'right-top', label: '右上角' },
+    { key: 'leftBottom', pos: 'left-bottom', label: '左下角' },
+    { key: 'rightBottom', pos: 'right-bottom', label: '右下角' }
+  ];
   const CSS = `
     .bcs-badge {
       position: absolute;
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
+      display: block;
+      max-width: calc(100% - 16px);
+      overflow: hidden;
       padding: 3px 8px;
       border-radius: 999px;
       background: rgba(0, 0, 0, .62);
       color: #fff;
       font: 500 12px/1.35 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
       letter-spacing: .2px;
-      white-space: nowrap;
-      pointer-events: none;
+      pointer-events: auto;
+      cursor: default;
       z-index: 6;
       text-shadow: 0 1px 2px rgba(0, 0, 0, .35);
       backdrop-filter: blur(3px);
@@ -310,25 +344,45 @@
     .bcs-badge[data-pos="left-top"] { left: 8px; top: 8px; }
     .bcs-badge[data-pos="right-bottom"] { right: 8px; bottom: 8px; }
     .bcs-badge[data-pos="right-top"] { right: 8px; top: 8px; }
+    .bcs-track {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      white-space: nowrap;
+      transform: translateX(var(--bcs-shift, 0px));
+      transition: transform .45s cubic-bezier(.2, .7, .3, 1);
+    }
+    .bcs-badge.bcs-overflow .bcs-track { transition-duration: .24s; }
     .bcs-item { display: inline-flex; align-items: center; gap: 3px; }
     .bcs-ico { opacity: .75; font-size: 11px; }
     .bcs-badge.bcs-invalid { background: rgba(196, 32, 32, .86); }
-    .video-page-card-small .bcs-badge {
-      font-size: 11px; gap: 4px; padding: 2px 6px;
-      max-width: calc(100% - 12px); overflow: hidden;
-    }
+    .video-page-card-small .bcs-badge { font-size: 11px; padding: 2px 6px; }
+    .video-page-card-small .bcs-track { gap: 4px; }
     @keyframes bcs-pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
     .bcs-loading .bcs-val { animation: bcs-pulse 1s ease-in-out infinite; }
   `;
 
   function ensureStyle(root) {
-      const scope = root || document;
-      if (scope.querySelector(`#${STYLE_ID}`)) return;
+    const scope = root || document;
+    if (scope.querySelector(`#${STYLE_ID}`)) return;
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = CSS;
-      const parent = scope === document ? document.head || document.documentElement : scope;
-      parent.appendChild(style);
+    const parent = scope === document ? document.head || document.documentElement : scope;
+    parent.appendChild(style);
+  }
+
+  // B站互动率 =（点赞 + 投币 + 收藏 + 评论 + 分享 + 弹幕）/ 播放量
+  function interactionRate(api) {
+    if (!api || !(api.view > 0)) return null;
+    const sum =
+      (api.like || 0) +
+      (api.coin || 0) +
+      (api.favorite || 0) +
+      (api.reply || 0) +
+      (api.share || 0) +
+      (api.danmaku || 0);
+    return (sum / api.view) * 100;
   }
 
   function buildBadge(info, data) {
@@ -339,7 +393,7 @@
 
     if (config.fields.play) {
       const v = api && api.view != null ? formatCount(api.view) : dom.play;
-      if (v) items.push({ ico: '▶', val: v, key: 'play' });
+      if (v) items.push({ ico: '播', val: v, key: 'play' });
     }
     if (config.fields.danmaku) {
       const v = api && api.danmaku != null ? formatCount(api.danmaku) : dom.danmaku;
@@ -354,23 +408,21 @@
     if (config.fields.favorite && api && api.favorite != null) {
       items.push({ ico: '藏', val: formatCount(api.favorite), key: 'favorite' });
     }
-    if (config.fields.ratio && api && api.view > 0 && api.like != null) {
-      const ratio = (api.like / api.view) * 100;
-      items.push({ ico: '比', val: `${ratio.toFixed(1)}%`, key: 'ratio' });
+    if (config.fields.reply && api && api.reply != null) {
+      items.push({ ico: '评', val: formatCount(api.reply), key: 'reply' });
     }
-    if (config.fields.duration && !info.hasNativeDuration) {
-      const d = api && api.duration != null ? formatDuration(api.duration) : dom.duration;
-      if (d) items.push({ ico: '时', val: d, key: 'duration' });
+    if (config.fields.share && api && api.share != null) {
+      items.push({ ico: '享', val: formatCount(api.share), key: 'share' });
+    }
+    if (config.fields.ratio) {
+      const rate = interactionRate(api);
+      if (rate != null) items.push({ ico: '互', val: `${rate.toFixed(1)}%`, key: 'ratio' });
     }
 
     const invalid = !!(raw && raw.invalid && config.markInvalid);
     if (invalid) items.unshift({ ico: '!', val: '失效', key: 'invalid' });
     if (!items.length && !data.api) {
       items.push({ ico: '', val: dom.play || '···', key: 'loading' });
-    }
-    // 视频页右侧小卡封面很窄，最多显示两项，避免被裁切
-    if (info.card && info.card.classList.contains('video-page-card-small') && items.length > 2) {
-      items.length = 2;
     }
 
     return {
@@ -384,37 +436,63 @@
     };
   }
 
+  function bindBadgeHover(badge) {
+    if (badge.dataset.bcsBound) return;
+    badge.dataset.bcsBound = '1';
+    badge.addEventListener('mouseenter', () => {
+      const track = badge.querySelector('.bcs-track');
+      if (!track) return;
+      const overflow = track.scrollWidth - badge.clientWidth;
+      if (overflow > 1) {
+        badge.classList.add('bcs-overflow');
+        badge.style.setProperty('--bcs-shift', `-${overflow}px`);
+      }
+    });
+    badge.addEventListener('mouseleave', () => {
+      badge.style.setProperty('--bcs-shift', '0px');
+      badge.classList.remove('bcs-overflow');
+    });
+  }
+
   function renderBadge(info, data) {
     const cover = info.cover;
     if (!cover) return;
     ensureStyle(cover.getRootNode && cover.getRootNode());
 
-    let badge = cover.querySelector(':scope > .bcs-badge');
-    if (!badge) {
-      badge = document.createElement('div');
-      badge.className = 'bcs-badge';
-      const cs = getComputedStyle(cover);
-      if (cs.position === 'static') cover.style.position = 'relative';
-      cover.appendChild(badge);
-    }
-
     const built = buildBadge(info, data);
-    if (!built.html) {
-      badge.remove();
-      return;
-    }
-    badge.dataset.pos = 'left-top';
-    badge.style.opacity = String(config.opacity);
-    badge.classList.toggle('bcs-invalid', built.invalid);
-    badge.classList.toggle('bcs-loading', !!(config.useApi && info.bvid && !data.api));
-    badge.innerHTML = built.html;
-    if (built.invalid) badge.title = '该视频已失效或不可见';
-    else if (data.api && data.api.owner) badge.title = `UP 主：${data.api.owner}`;
-    else badge.title = '';
+    const coverPosition = getComputedStyle(cover).position;
+
+    POSITIONS.forEach((p) => {
+      const existing = cover.querySelector(`:scope > .bcs-badge[data-pos="${p.pos}"]`);
+      if (!config.positions[p.key] || !built.html) {
+        if (existing) existing.remove();
+        return;
+      }
+      let badge = existing;
+      if (!badge) {
+        if (coverPosition === 'static') cover.style.position = 'relative';
+        badge = document.createElement('div');
+        badge.className = 'bcs-badge';
+        badge.dataset.pos = p.pos;
+        badge.innerHTML = '<span class="bcs-track"></span>';
+        bindBadgeHover(badge);
+        cover.appendChild(badge);
+      }
+      const track = badge.querySelector('.bcs-track');
+      if (track) track.innerHTML = built.html;
+      badge.style.opacity = String(config.opacity);
+      badge.style.removeProperty('--bcs-shift');
+      badge.classList.remove('bcs-overflow');
+      badge.classList.toggle('bcs-invalid', built.invalid);
+      badge.classList.toggle('bcs-loading', !!(config.useApi && info.bvid && !data.api));
+      if (built.invalid) badge.title = '该视频已失效或不可见';
+      else if (data.api && data.api.owner) badge.title = `UP 主：${data.api.owner}`;
+      else badge.title = '';
+    });
   }
 
   /* =========================================================================
-   * 5. 接口增强（点赞 / 投币 / 收藏 / 赞播比 / 时长 / 失效）
+   * 5. 接口增强（点赞 / 投币 / 收藏 / 评论 / 分享 / 互动率 / 失效）
    * ======================================================================= */
   const pending = new Map();
   const queue = [];
@@ -524,6 +602,7 @@
     cardData.set(card, data);
     renderBadge(info, data);
     card.dataset.bcsState = 'done';
+    if (info.bvid) bumpReads();
 
     if (!config.useApi || !info.bvid) return;
 
@@ -567,12 +646,15 @@
   }
 
   function clearBadges() {
-      eachRoot((root) => {
-        root.querySelectorAll('.bcs-badge').forEach((b) => b.remove());
-        root.querySelectorAll('[data-bcs-state]').forEach((c) => {
-          delete c.dataset.bcsState;
-        });
-    });
+    // 即使关闭了 BewlyBewly 适配，也要清理残留角标
+    const clearIn = (root) => {
+      root.querySelectorAll('.bcs-badge').forEach((b) => b.remove());
+      root.querySelectorAll('[data-bcs-state]').forEach((c) => {
+        delete c.dataset.bcsState;
+      });
+    };
+    clearIn(document);
+    getBewlyRoots().forEach(clearIn);
   }
 
   /* =========================================================================
@@ -599,6 +681,9 @@
     .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
     .title { font-size: 15px; font-weight: 600; }
     .sub { color: #9499a0; font-size: 12px; margin-bottom: 12px; }
+    .sub a { color: inherit; text-decoration: none; }
+    .sub a:hover { color: #00a1d6; text-decoration: underline; }
+    .counter { color: #61666d; font-size: 12px; margin-top: 8px; }
     .close { border: none; background: transparent; font-size: 18px; line-height: 1; color: #9499a0; cursor: pointer; padding: 4px; }
     .close:hover { color: #18191c; }
     section { border-top: 1px solid #f1f2f3; padding: 12px 0; }
@@ -627,6 +712,21 @@
       background: #f1f3f5; color: #4f5560; font-size: 12px;
     }
     .status { color: #00a1d6; font-size: 12px; min-height: 16px; }
+    .msel { position: relative; display: inline-block; }
+    .msel-btn {
+      border: 1px solid #e3e5e7; background: #fff; color: #18191c;
+      border-radius: 6px; padding: 3px 8px; font: inherit; cursor: pointer;
+      min-width: 190px; text-align: left;
+    }
+    .msel-btn:hover { background: #f6f7f8; }
+    .msel-caret { float: right; color: #9499a0; margin-left: 6px; }
+    .msel-pop {
+      display: none; position: absolute; top: calc(100% + 4px); left: 0; z-index: 10;
+      background: #fff; border: 1px solid #e3e5e7; border-radius: 8px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, .12); padding: 6px 10px; min-width: 160px;
+    }
+    .msel-pop.open { display: block; }
+    .msel-pop label.row { padding: 4px 0; white-space: nowrap; }
   `;
 
   function openConfig() {
@@ -645,15 +745,32 @@
             <div class="title">B站封面外显数据增强</div>
             <button class="close" type="button" title="关闭">×</button>
           </div>
-          <div class="sub">v${VERSION} · 作者 ${AUTHOR} · 设置保存后生效</div>
+          <div class="sub">
+            <a href="${AUTHOR_URL}" target="_blank" rel="noopener">作者 ${AUTHOR}</a> ·
+            <a href="https://github.com/Natsusomekeishi/bilibili-cover-stats" target="_blank" rel="noopener">v${VERSION}</a>
+          </div>
 
           <section>
             <label class="row"><input type="checkbox" data-key="enabled">启用脚本</label>
+            <label class="row"><input type="checkbox" data-key="bewlyAdapter">BewlyBewly 适配</label>
           </section>
 
           <section>
             <h4>位置与适配</h4>
-            <div class="inline"><span>角标位置</span><span>封面左上角（固定）</span></div>
+            <div class="inline">
+              <span>角标位置</span>
+              <div class="msel">
+                <button class="msel-btn" type="button" data-act="pos-toggle">
+                  <span class="msel-label"></span><span class="msel-caret">▾</span>
+                </button>
+                <div class="msel-pop">
+                  <label class="row"><input type="checkbox" data-pos="leftTop">左上角</label>
+                  <label class="row"><input type="checkbox" data-pos="rightTop">右上角</label>
+                  <label class="row"><input type="checkbox" data-pos="leftBottom">左下角</label>
+                  <label class="row"><input type="checkbox" data-pos="rightBottom">右下角</label>
+                </div>
+              </div>
+            </div>
             <div class="chips">
               <span class="chip">首页</span>
               <span class="chip">搜索</span>
@@ -662,7 +779,6 @@
               <span class="chip">UP 主空间</span>
               <span class="chip">BewlyBewly</span>
             </div>
-            <div class="hint">所有页面统一显示在封面左上角，并兼容 BewlyBewly 等扩展（含 shadow DOM 与原版首页 iframe）。</div>
           </section>
 
           <section>
@@ -673,23 +789,25 @@
               <label class="row"><input type="checkbox" data-field="like">点赞</label>
               <label class="row"><input type="checkbox" data-field="coin">投币</label>
               <label class="row"><input type="checkbox" data-field="favorite">收藏</label>
-              <label class="row"><input type="checkbox" data-field="ratio">赞播比</label>
-              <label class="row"><input type="checkbox" data-field="duration">时长</label>
+              <label class="row"><input type="checkbox" data-field="reply">评论</label>
+              <label class="row"><input type="checkbox" data-field="share">分享</label>
+              <label class="row"><input type="checkbox" data-field="ratio">互动率</label>
             </div>
             <div class="inline"><span>透明度</span>
               <input type="range" data-key="opacity" min="0.3" max="1" step="0.02">
               <span class="opacity-val"></span>
             </div>
-            <div class="hint">时长只在封面本身没有时长时显示，避免和 B 站原生时长重复。</div>
+            <div class="hint">互动率 =（点赞 + 投币 + 收藏 + 评论 + 分享 + 弹幕）÷ 播放量。</div>
           </section>
 
           <section>
-            <h4>维护</h4>
+            <h4>其他</h4>
             <div class="btns">
-              <button class="act" type="button" data-act="rescan">立即重扫</button>
-              <button class="act" type="button" data-act="clear">清除接口缓存</button>
-              <button class="act" type="button" data-act="reset">恢复默认</button>
+              <button class="act" type="button" data-act="rescan">刷新该页面数据</button>
+              <button class="act" type="button" data-act="clear">清除缓存</button>
+              <button class="act" type="button" data-act="reset">恢复默认配置</button>
             </div>
+            <div class="counter"></div>
             <div class="status"></div>
           </section>
 
@@ -716,6 +834,19 @@
       }
     }
 
+    function updateMselLabel() {
+      const selected = POSITIONS.filter((p) => {
+        const cb = $(`input[data-pos="${p.key}"]`);
+        return cb && cb.checked;
+      }).map((p) => p.label);
+      $('.msel-label').textContent = selected.length ? selected.join(' / ') : '未选择';
+    }
+
+    function updateCounter() {
+      const el = $('.counter');
+      if (el) el.textContent = `已累计读取 ${totalReads.toLocaleString()} 次视频数据。`;
+    }
+
     function syncFromConfig() {
       $$('input[data-key]').forEach((el) => {
         const key = el.dataset.key;
@@ -725,12 +856,20 @@
       $$('input[data-field]').forEach((el) => {
         el.checked = !!config.fields[el.dataset.field];
       });
+      $$('input[data-pos]').forEach((el) => {
+        el.checked = !!config.positions[el.dataset.pos];
+      });
       $('input[data-key="opacity"]').value = String(config.opacity);
       opacityVal.textContent = `${Math.round(config.opacity * 100)}%`;
+      updateMselLabel();
+      updateCounter();
     }
 
     function collect() {
-      const next = Object.assign({}, config, { fields: Object.assign({}, config.fields) });
+      const next = Object.assign({}, config, {
+        fields: Object.assign({}, config.fields),
+        positions: Object.assign({}, config.positions)
+      });
       $$('input[data-key]').forEach((el) => {
         const key = el.dataset.key;
         if (el.type === 'checkbox') next[key] = el.checked;
@@ -738,8 +877,10 @@
       $$('input[data-field]').forEach((el) => {
         next.fields[el.dataset.field] = el.checked;
       });
+      $$('input[data-pos]').forEach((el) => {
+        next.positions[el.dataset.pos] = el.checked;
+      });
       next.opacity = parseFloat($('input[data-key="opacity"]').value) || DEFAULTS.opacity;
-      next.position = 'left-top';
       next.useApi = true;
       next.markInvalid = true;
       next.cfgVersion = CONFIG_VERSION;
@@ -751,9 +892,13 @@
       writeStore(CONFIG_KEY, config);
       clearBadges();
       if (config.enabled) scan();
+      updateCounter();
     }
 
+    let counterTimer = null;
+
     function closeConfig() {
+      clearInterval(counterTimer);
       document.removeEventListener('keydown', escHandler, true);
       host.remove();
       modalApi = null;
@@ -765,6 +910,18 @@
 
     $('input[data-key="opacity"]').addEventListener('input', (e) => {
       opacityVal.textContent = `${Math.round(parseFloat(e.target.value) * 100)}%`;
+    });
+
+    $$('input[data-pos]').forEach((el) => el.addEventListener('change', updateMselLabel));
+
+    const mselBtn = $('.msel-btn');
+    const mselPop = $('.msel-pop');
+    mselBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      mselPop.classList.toggle('open');
+    });
+    shadow.addEventListener('click', (e) => {
+      if (!e.target.closest || !e.target.closest('.msel')) mselPop.classList.remove('open');
     });
 
     shadow.querySelector('.close').addEventListener('click', closeConfig);
@@ -783,8 +940,7 @@
         }
         if (act === 'rescan') {
           commit(collect());
-          scan();
-          status('已重新扫描');
+          status('已刷新当前页数据');
           return;
         }
         if (act === 'clear') {
@@ -793,7 +949,8 @@
           saveCache();
           clearBadges();
           scan();
-          status('接口缓存已清除');
+          updateCounter();
+          status('缓存已清除');
           return;
         }
         if (act === 'reset') {
@@ -802,12 +959,14 @@
           syncFromConfig();
           clearBadges();
           scan();
-          status('已恢复默认设置');
+          updateCounter();
+          status('已恢复默认配置');
         }
       });
     });
 
     document.addEventListener('keydown', escHandler, true);
+    counterTimer = setInterval(updateCounter, 1000);
 
     modalApi = { refresh: syncFromConfig };
     syncFromConfig();
@@ -857,11 +1016,11 @@
 
     if (typeof GM_registerMenuCommand === 'function') {
       GM_registerMenuCommand('设置', openConfig);
-      GM_registerMenuCommand('立即重扫', () => {
+      GM_registerMenuCommand('刷新该页面数据', () => {
         clearBadges();
         scan();
       });
-      GM_registerMenuCommand('清除接口缓存', () => {
+      GM_registerMenuCommand('清除缓存', () => {
         cache = {};
         cacheDirty = true;
         saveCache();
