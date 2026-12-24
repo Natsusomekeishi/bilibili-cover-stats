@@ -305,7 +305,8 @@
   }
 
   function buildBadge(info, data) {
-    const api = data.api && data.api.ok ? data.api : null;
+    const raw = data.api || null;
+    const api = raw && raw.ok ? raw : null;
     const dom = info.dom || {};
     const items = [];
 
@@ -335,7 +336,7 @@
       if (d) items.push({ ico: '时', val: d, key: 'duration' });
     }
 
-    const invalid = !!(api && api.invalid && config.markInvalid);
+    const invalid = !!(raw && raw.invalid && config.markInvalid);
     if (invalid) items.unshift({ ico: '!', val: '失效', key: 'invalid' });
     if (!items.length && !data.api) {
       items.push({ ico: '▶', val: dom.play || '—', key: 'play' });
