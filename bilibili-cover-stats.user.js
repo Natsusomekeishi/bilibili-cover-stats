@@ -593,6 +593,7 @@
     const info = getCardInfo(card);
     if (!info) return;
     const data = cardData.get(card) || {};
+    const fresh = card.dataset.bcsState !== 'done';
 
     if (card.dataset.bcsState === 'done' && data.info && card.querySelector('.bcs-badge')) {
       if (data.api || !config.useApi || !info.bvid) return;
@@ -602,7 +603,7 @@
     cardData.set(card, data);
     renderBadge(info, data);
     card.dataset.bcsState = 'done';
-    if (info.bvid) bumpReads();
+    if (fresh && info.bvid) bumpReads();
 
     if (!config.useApi || !info.bvid) return;
 
