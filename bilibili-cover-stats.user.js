@@ -325,6 +325,7 @@
     .bcs-badge {
       position: absolute;
       display: block;
+      box-sizing: border-box;
       max-width: calc(100% - 16px);
       overflow: hidden;
       padding: 3px 8px;
