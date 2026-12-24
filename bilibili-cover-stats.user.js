@@ -474,6 +474,7 @@
         badge = document.createElement('div');
         badge.className = 'bcs-badge';
         badge.dataset.pos = p.pos;
+        badge.setAttribute('aria-hidden', 'true');
         badge.innerHTML = '<span class="bcs-track"></span>';
         bindBadgeHover(badge);
         cover.appendChild(badge);
