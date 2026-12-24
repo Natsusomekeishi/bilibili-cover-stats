@@ -2,7 +2,7 @@
 // @name         B站封面外显数据增强
 // @name:zh-CN   B站封面外显数据增强
 // @namespace    https://github.com/Natsusomekeishi/bilibili-cover-stats
-// @version      0.5.0
+// @version      1.0.0
 // @description  在 B 站首页、搜索、热门、空间等列表卡片的封面角标叠加播放、弹幕、点赞、投币、收藏、评论、分享、互动率等数据，兼容 BewlyBewly；可在脚本管理器菜单「设置」中配置。
 // @author       羊阿闹
 // @homepageURL  https://github.com/Natsusomekeishi/bilibili-cover-stats
@@ -36,7 +36,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.5.1';
+  const VERSION = '1.0.0';
   const AUTHOR = '羊阿闹';
   const AUTHOR_URL = 'https://space.bilibili.com/23785358';
   const CONFIG_KEY = 'bcs:config';
@@ -45,17 +45,17 @@
   const CACHE_MAX = 400;
   const API_GAP = 420;
   const API_TIMEOUT = 8000;
-  const CONFIG_VERSION = 4;
+  const CONFIG_VERSION = 5;
 
   const DEFAULT_FIELDS = {
-    play: true,
-    danmaku: true,
+    play: false,
+    danmaku: false,
     like: true,
     coin: true,
     favorite: true,
-    reply: true,
-    share: true,
-    ratio: true
+    reply: false,
+    share: false,
+    ratio: false
   };
 
   const DEFAULT_PAGES = {
@@ -352,7 +352,7 @@
       letter-spacing: .2px;
       pointer-events: auto;
       cursor: default;
-      z-index: 6;
+      z-index: 20;
       text-shadow: 0 1px 2px rgba(0, 0, 0, .35);
       backdrop-filter: blur(3px);
       transition: opacity .15s ease;
@@ -475,26 +475,47 @@
     });
   }
 
+  // 按封面实际位置把角标定位到封面内部（相对卡片根节点）
+  function placeBadge(card, cover, badge, pos) {
+    const kr = card.getBoundingClientRect();
+    const cr = cover.getBoundingClientRect();
+    if (!kr.width || !cr.width) return;
+    const leftOffset = Math.max(0, Math.round(cr.left - kr.left));
+    const rightOffset = Math.max(0, Math.round(kr.right - cr.right));
+    const topOffset = Math.max(0, Math.round(cr.top - kr.top));
+    const bottomOffset = Math.max(0, Math.round(kr.bottom - cr.bottom));
+    badge.style.left = pos.indexOf('left') === 0 ? `${leftOffset + 8}px` : 'auto';
+    badge.style.right = pos.indexOf('right') === 0 ? `${rightOffset + 8}px` : 'auto';
+    badge.style.top = pos.indexOf('top') !== -1 ? `${topOffset + 8}px` : 'auto';
+    badge.style.bottom = pos.indexOf('bottom') !== -1 ? `${bottomOffset + 8}px` : 'auto';
+    badge.style.maxWidth = `${Math.max(40, Math.round(cr.width) - 16)}px`;
+  }
+
   function renderBadge(info, data) {
+    const card = info.card;
     const cover = info.cover;
-    if (!cover) return;
+    if (!cover || !card) return;
     ensureStyle(cover.getRootNode && cover.getRootNode());
 
     const pos = POSITIONS.some((p) => p.pos === config.position) ? config.position : 'left-top';
     const built = buildBadge(info, data);
-    let badge = cover.querySelector(':scope > .bcs-badge');
+    // 角标挂在卡片根节点上（而不是封面 <a> 里），鼠标悬停在角标上不会触发封面自身的悬停效果
+    let badge = card.querySelector(':scope > .bcs-badge');
+    // 兼容旧版本挂在封面里的角标
+    const legacy = cover.querySelector(':scope > .bcs-badge');
+    if (legacy) legacy.remove();
     if (!built.html) {
       if (badge) badge.remove();
       return;
     }
     if (!badge) {
-      if (getComputedStyle(cover).position === 'static') cover.style.position = 'relative';
+      if (getComputedStyle(card).position === 'static') card.style.position = 'relative';
       badge = document.createElement('div');
       badge.className = 'bcs-badge';
       badge.setAttribute('aria-hidden', 'true');
       badge.innerHTML = '<span class="bcs-track"></span>';
       bindBadgeHover(badge);
-      cover.appendChild(badge);
+      card.appendChild(badge);
     }
     badge.dataset.pos = pos;
     const track = badge.querySelector('.bcs-track');
@@ -507,6 +528,8 @@
     if (built.invalid) badge.title = '该视频已失效或不可见';
     else if (data.api && data.api.owner) badge.title = `UP 主：${data.api.owner}`;
     else badge.title = '';
+
+    placeBadge(card, cover, badge, pos);
   }
 
   /* =========================================================================
@@ -614,7 +637,13 @@
     const fresh = card.dataset.bcsState !== 'done';
 
     if (card.dataset.bcsState === 'done' && data.info && card.querySelector('.bcs-badge')) {
-      if (data.api || !config.useApi || !info.bvid) return;
+      if (data.api || !config.useApi || !info.bvid) {
+        const placed = card.querySelector(':scope > .bcs-badge');
+        if (placed && !placed.style.left && !placed.style.right && !placed.style.top && !placed.style.bottom) {
+          placeBadge(card, info.cover, placed, placed.dataset.pos || config.position);
+        }
+        return;
+      }
     }
 
     data.info = info;
@@ -678,6 +707,18 @@
     };
     clearIn(document);
     getBewlyRoots().forEach(clearIn);
+  }
+
+  function repositionAllBadges() {
+    eachRoot((root) => {
+      root.querySelectorAll('.bcs-badge').forEach((badge) => {
+        const card = badge.closest(CARD_SELECTOR);
+        const data = card ? cardData.get(card) : null;
+        if (card && data && data.info && data.info.cover) {
+          placeBadge(card, data.info.cover, badge, badge.dataset.pos || config.position);
+        }
+      });
+    });
   }
 
   /* =========================================================================
@@ -1004,6 +1045,12 @@
         scan();
       });
     }
+
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(repositionAllBadges, 150);
+    });
 
     console.info(
       `%c B站封面外显数据增强 v${VERSION} %c 作者：${AUTHOR} · ${AUTHOR_URL} `,
