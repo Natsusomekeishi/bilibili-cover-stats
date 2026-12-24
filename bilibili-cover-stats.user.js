@@ -2,8 +2,8 @@
 // @name         B站封面外显数据增强
 // @name:zh-CN   B站封面外显数据增强
 // @namespace    https://github.com/Natsusomekeishi/bilibili-cover-stats
-// @version      0.2.0
-// @description  在 B 站首页、搜索、热门等列表卡片的封面上直接叠加播放量、弹幕数、点赞等数据，支持赞播比、失效标记与排序；可在脚本管理器菜单「设置」中配置。
+// @version      0.3.0
+// @description  在 B 站首页、搜索、热门、空间等列表卡片的封面上直接叠加播放量、弹幕数、点赞等数据，支持赞播比、失效标记与排序，兼容 BewlyBewly；可在脚本管理器菜单「设置」中配置。
 // @author       羊阿闹
 // @homepageURL  https://github.com/Natsusomekeishi/bilibili-cover-stats
 // @supportURL   https://github.com/Natsusomekeishi/bilibili-cover-stats/issues
@@ -37,7 +37,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.2.0';
+  const VERSION = '0.3.0';
   const AUTHOR = '羊阿闹';
   const AUTHOR_URL = 'https://space.bilibili.com/23785358';
   const CONFIG_KEY = 'bcs:config';
@@ -184,16 +184,31 @@
    * 3. 卡片识别
    * ======================================================================= */
   const cardData = new WeakMap();
-    const CARD_SELECTOR = '.bili-video-card, .video-card, .video-page-card-small';
+  const CARD_SELECTOR = '.bili-video-card, .video-card, .video-page-card-small';
+
+  // BewlyBewly 等扩展会把界面渲染到自己的 shadow DOM 里
+  function getExtraRoots() {
+    const roots = [];
+    const bewly = document.getElementById('bewly');
+    if (bewly && bewly.shadowRoot) roots.push(bewly.shadowRoot);
+    return roots;
+  }
+
+  function eachRoot(fn) {
+    fn(document);
+    getExtraRoots().forEach(fn);
+  }
 
   function getCover(card) {
     const selectors = [
       'a.bili-video-card__image--link',
       '.bili-video-card__wrap a[href*="/video/"]',
       '.bili-video-card__cover a[href*="/video/"]',
+      'a.bili-cover-card',
       '.video-card__content > a[href*="/video/"]',
-        '.pic a.video-awesome-img',
-        '.video-page-card-small a[href*="/video/"]',
+      '.pic a.video-awesome-img',
+      '.video-page-card-small a[href*="/video/"]',
+      '.group\\/cover',
       'a[href*="/video/"]'
     ];
     for (const sel of selectors) {
@@ -213,6 +228,17 @@
       if (d) out.duration = (d.textContent || '').trim();
       return out;
     }
+    // 空间页：数据直接叠在封面上（播放 / 弹幕 / 时长）
+    const coverStats = card.querySelectorAll('.bili-cover-card__stat');
+    if (coverStats.length) {
+      const texts = Array.from(coverStats)
+        .map((e) => (e.textContent || '').trim())
+        .filter(Boolean);
+      out.play = texts[0] || '';
+      out.danmaku = texts[1] || '';
+      out.duration = texts[2] || '';
+      return out;
+    }
     const vs = card.querySelector('.video-stat');
     if (vs) {
       const parts = Array.from(vs.children)
@@ -227,34 +253,34 @@
         out.danmaku = tokens[1] || '';
       }
     }
-      const pi = card.querySelector('.playinfo');
-      if (pi) {
-        const tokens = (pi.textContent || '').trim().split(/\s+/).filter(Boolean);
-        out.play = tokens[0] || out.play;
-        out.danmaku = tokens[1] || out.danmaku;
-        const d = card.querySelector('.duration');
-        if (d) out.duration = (d.textContent || '').trim();
-      }
+    const pi = card.querySelector('.playinfo');
+    if (pi) {
+      const tokens = (pi.textContent || '').trim().split(/\s+/).filter(Boolean);
+      out.play = tokens[0] || out.play;
+      out.danmaku = tokens[1] || out.danmaku;
+      const d = card.querySelector('.duration');
+      if (d) out.duration = (d.textContent || '').trim();
+    }
     return out;
   }
 
   function getCardInfo(card) {
     const cover = getCover(card);
     if (!cover) return null;
-    // 空间页新卡片的数据本来就叠在封面上，不重复添加
-    if (cover.classList.contains('bili-cover-card') && cover.querySelector('.bili-cover-card__stats')) {
-      return null;
-    }
-    const href = cover.getAttribute('href') || '';
+    const linkEl = cover.closest('a[href*="/video/"]') || card.querySelector('a[href*="/video/"]');
+    const href = (cover.getAttribute && cover.getAttribute('href')) || (linkEl && linkEl.getAttribute('href')) || '';
     const m = href.match(/BV[0-9A-Za-z]{10}/);
     const dom = readDomStats(card);
     if (!m && !dom.play) return null;
+    const nativeStatsOnCover = !!card.querySelector('.bili-cover-card__stats');
     return {
       card,
       cover,
       bvid: m ? m[0] : null,
       dom,
-      hasNativeDuration: !!card.querySelector('.bili-video-card__stats__duration, .video-page-card-small .duration')
+      nativeStatsOnCover,
+      hasNativeDuration:
+        !!card.querySelector('.bili-video-card__stats__duration, .video-page-card-small .duration, .bili-cover-card__stats')
     };
   }
 
@@ -296,12 +322,14 @@
     .bcs-loading .bcs-val { animation: bcs-pulse 1s ease-in-out infinite; }
   `;
 
-  function ensureStyle() {
-    if (document.getElementById(STYLE_ID)) return;
+  function ensureStyle(root) {
+      const scope = root || document;
+      if (scope.querySelector(`#${STYLE_ID}`)) return;
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = CSS;
-    (document.head || document.documentElement).appendChild(style);
+      const parent = scope === document ? document.head || document.documentElement : scope;
+      parent.appendChild(style);
   }
 
   function buildBadge(info, data) {
@@ -360,7 +388,7 @@
   function renderBadge(info, data) {
     const cover = info.cover;
     if (!cover) return;
-    ensureStyle();
+      ensureStyle(cover.getRootNode && cover.getRootNode());
 
     let badge = cover.querySelector(':scope > .bcs-badge');
     if (!badge) {
@@ -376,7 +404,10 @@
       badge.remove();
       return;
     }
-    badge.dataset.pos = config.position;
+      // 空间页等自带封面底部统计的卡片，角标自动换到顶部避免重叠
+      let pos = config.position;
+      if (info.nativeStatsOnCover && pos.indexOf('bottom') !== -1) pos = pos.replace('bottom', 'top');
+      badge.dataset.pos = pos;
     badge.style.opacity = String(config.opacity);
     badge.classList.toggle('bcs-invalid', built.invalid);
     badge.classList.toggle('bcs-loading', !!(config.useApi && info.bvid && !data.api));
@@ -516,29 +547,35 @@
     if (!config.enabled || scanning || !document.body) return;
     scanning = true;
     try {
-      ensureStyle();
-      // 卡片被替换成广告等没有数据的形态时，清掉残留角标
-      document.querySelectorAll('.bcs-badge').forEach((badge) => {
-              const card = badge.closest('.bili-video-card, .video-card, .video-page-card-small');
-              if (
-                !card ||
-                (!card.querySelector('.bili-video-card__stats--item') &&
-                  !card.querySelector('.video-stat') &&
-                  !card.querySelector('.playinfo'))
-              ) {
-          badge.remove();
-        }
+        eachRoot((root) => {
+          ensureStyle(root);
+          // 卡片被替换成广告等没有数据的形态时，清掉残留角标
+          root.querySelectorAll('.bcs-badge').forEach((badge) => {
+            const card = badge.closest(CARD_SELECTOR);
+            if (
+              !card ||
+              (!card.querySelector('.bili-video-card__stats--item') &&
+                !card.querySelector('.bili-cover-card__stat') &&
+                !card.querySelector('.video-stat') &&
+                !card.querySelector('.playinfo') &&
+                !card.querySelector('a[href*="/video/"]'))
+            ) {
+              badge.remove();
+            }
+          });
+          root.querySelectorAll(CARD_SELECTOR).forEach(processCard);
       });
-            document.querySelectorAll(CARD_SELECTOR).forEach(processCard);
     } finally {
       scanning = false;
     }
   }
 
   function clearBadges() {
-    document.querySelectorAll('.bcs-badge').forEach((b) => b.remove());
-    document.querySelectorAll('[data-bcs-state]').forEach((c) => {
-      delete c.dataset.bcsState;
+      eachRoot((root) => {
+        root.querySelectorAll('.bcs-badge').forEach((b) => b.remove());
+        root.querySelectorAll('[data-bcs-state]').forEach((c) => {
+          delete c.dataset.bcsState;
+        });
     });
   }
 
@@ -564,22 +601,24 @@
   function applySort() {
     if (!config.enabled || config.sortBy === 'none') return 0;
     const groups = new Map();
-        document.querySelectorAll(CARD_SELECTOR).forEach((card) => {
-      let unit = card;
-      const parent = card.parentElement;
-      if (parent && /(^|\s)col_/.test(parent.className)) unit = parent;
-      const container = unit.parentElement;
-      if (!container) return;
-      if (!groups.has(container)) groups.set(container, []);
-      const list = groups.get(container);
-      if (list.indexOf(unit) === -1) list.push(unit);
+      eachRoot((root) => {
+        root.querySelectorAll(CARD_SELECTOR).forEach((card) => {
+          let unit = card;
+          const parent = card.parentElement;
+          if (parent && /(^|\s)col_/.test(parent.className)) unit = parent;
+          const container = unit.parentElement;
+          if (!container) return;
+          if (!groups.has(container)) groups.set(container, []);
+          const list = groups.get(container);
+          if (list.indexOf(unit) === -1) list.push(unit);
+        });
     });
 
     let sortedGroups = 0;
     groups.forEach((units, container) => {
       if (units.length < 3) return;
       const scored = units.map((u) => {
-            const card = u.matches(CARD_SELECTOR) ? u : u.querySelector(CARD_SELECTOR);
+          const card = u.matches(CARD_SELECTOR) ? u : u.querySelector(CARD_SELECTOR);
         return { unit: u, card, value: card ? metricOf(card) : null };
       });
       // 数据缺失的卡片排在最后，而不是放弃整个列表
@@ -859,10 +898,13 @@
     scanTimer = setTimeout(scan, delay == null ? 300 : delay);
   }
 
-  function startObserver() {
-    if (!document.body) return;
+  const observedRoots = new WeakSet();
+  function startObserver(root) {
+    const target = root === document ? document.body : root;
+    if (!target || observedRoots.has(target)) return;
     const observer = new MutationObserver(() => scheduleScan(300));
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(target, { childList: true, subtree: true });
+    observedRoots.add(target);
   }
 
   let lastUrl = location.href;
@@ -874,12 +916,18 @@
   }
 
   function boot() {
-    ensureStyle();
+    eachRoot((root) => {
+      ensureStyle(root);
+      startObserver(root);
+    });
     scan();
-    startObserver();
     setInterval(() => {
       watchUrl();
-      if (config.enabled && !document.getElementById(STYLE_ID)) ensureStyle();
+      if (!config.enabled) return;
+      eachRoot((root) => {
+        if (!root.querySelector(`#${STYLE_ID}`)) ensureStyle(root);
+        startObserver(root);
+      });
       saveCache();
     }, 1000);
 
