@@ -9,6 +9,7 @@
 // @supportURL   https://github.com/Natsusomekeishi/bilibili-cover-stats/issues
 // @updateURL    https://raw.githubusercontent.com/Natsusomekeishi/bilibili-cover-stats/main/bilibili-cover-stats.user.js
 // @downloadURL  https://raw.githubusercontent.com/Natsusomekeishi/bilibili-cover-stats/main/bilibili-cover-stats.user.js
+// @icon         https://www.bilibili.com/favicon.ico
 // @license      GPL-3.0-or-later
 // @match        *://www.bilibili.com/*
 // @match        *://search.bilibili.com/*
