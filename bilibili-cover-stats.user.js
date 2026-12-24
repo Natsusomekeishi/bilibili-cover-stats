@@ -459,7 +459,11 @@
     badge.addEventListener('mouseenter', () => {
       const track = badge.querySelector('.bcs-track');
       if (!track) return;
-      const overflow = track.scrollWidth - badge.clientWidth;
+      const cs = getComputedStyle(badge);
+      const padL = parseFloat(cs.paddingLeft) || 0;
+      const padR = parseFloat(cs.paddingRight) || 0;
+      // 滚动到最右时保留与左/右内边距一致的留白，避免末尾文字被裁掉
+      const overflow = track.scrollWidth - (badge.clientWidth - padL - padR);
       if (overflow > 1) {
         badge.classList.add('bcs-overflow');
         badge.style.setProperty('--bcs-shift', `-${overflow}px`);
