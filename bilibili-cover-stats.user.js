@@ -2,8 +2,8 @@
 // @name         B站封面外显数据增强
 // @name:zh-CN   B站封面外显数据增强
 // @namespace    https://github.com/Natsusomekeishi/bilibili-cover-stats
-// @version      0.3.0
-// @description  在 B 站首页、搜索、热门、空间等列表卡片的封面上直接叠加播放量、弹幕数、点赞等数据，支持赞播比、失效标记与排序，兼容 BewlyBewly；可在脚本管理器菜单「设置」中配置。
+// @version      0.4.0
+// @description  在 B 站首页、搜索、热门、空间等列表卡片的封面左上角叠加点赞、投币、收藏等数据，兼容 BewlyBewly；可在脚本管理器菜单「设置」中配置。
 // @author       羊阿闹
 // @homepageURL  https://github.com/Natsusomekeishi/bilibili-cover-stats
 // @supportURL   https://github.com/Natsusomekeishi/bilibili-cover-stats/issues
@@ -18,7 +18,6 @@
 // @grant        GM_registerMenuCommand
 // @grant        GM_getValue
 // @grant        GM_setValue
-// @noframes
 // ==/UserScript==
 
 /*
@@ -28,16 +27,16 @@
  * 协议：GPL-3.0-or-later
  *
  * 功能：
- *   · 在列表卡片封面左下角叠加「播放 · 弹幕 · 点赞」等数据角标
- *   · 数据优先读页面已有的统计文本，开启接口增强后用 B 站 web 接口补全点赞/投币/收藏/赞播比/失效状态
- *   · 支持按播放量、点赞、赞播比重排当前页
+ *   · 在列表卡片封面左上角叠加「赞 · 币 · 藏」等数据角标
+ *   · 数据优先读页面已有的统计文本，并用 B 站 web 接口补全点赞/投币/收藏/赞播比/失效状态
+ *   · 兼容 BewlyBewly（含 shadow DOM 与原版首页 iframe）
  *   · 脚本管理器菜单「设置」打开配置窗口
  */
 
 (function () {
   'use strict';
 
-  const VERSION = '0.3.0';
+  const VERSION = '0.4.0';
   const AUTHOR = '羊阿闹';
   const AUTHOR_URL = 'https://space.bilibili.com/23785358';
   const CONFIG_KEY = 'bcs:config';
@@ -46,23 +45,23 @@
   const CACHE_MAX = 400;
   const API_GAP = 420;
   const API_TIMEOUT = 8000;
+  const CONFIG_VERSION = 2;
 
   const DEFAULTS = {
     enabled: true,
     useApi: true,
     markInvalid: true,
     fields: {
-      play: true,
-      danmaku: true,
+      play: false,
+      danmaku: false,
       like: true,
-      coin: false,
-      favorite: false,
+      coin: true,
+      favorite: true,
       ratio: false,
       duration: false
     },
-    position: 'left-bottom',
-    opacity: 0.88,
-    sortBy: 'none'
+    position: 'left-top',
+    opacity: 0.88
   };
 
   /* =========================================================================
@@ -104,8 +103,24 @@
   }
 
   function mergeConfig(saved) {
-    const cfg = Object.assign({}, DEFAULTS, saved || {});
-    cfg.fields = Object.assign({}, DEFAULTS.fields, (saved && saved.fields) || {});
+    if (!saved || saved.cfgVersion !== CONFIG_VERSION) {
+      // 旧版配置（含已移除的排序、不同默认显示项）直接迁移到新默认值，仅保留启用开关
+      return {
+        enabled: saved && typeof saved.enabled === 'boolean' ? saved.enabled : DEFAULTS.enabled,
+        useApi: true,
+        markInvalid: true,
+        fields: Object.assign({}, DEFAULTS.fields),
+        position: 'left-top',
+        opacity: DEFAULTS.opacity,
+        cfgVersion: CONFIG_VERSION
+      };
+    }
+    const cfg = Object.assign({}, DEFAULTS, saved);
+    cfg.fields = Object.assign({}, DEFAULTS.fields, saved.fields || {});
+    cfg.position = 'left-top';
+    cfg.useApi = true;
+    cfg.markInvalid = true;
+    cfg.cfgVersion = CONFIG_VERSION;
     return cfg;
   }
 
@@ -147,20 +162,6 @@
   /* =========================================================================
    * 2. 工具函数
    * ======================================================================= */
-  function parseCount(text) {
-    if (!text) return null;
-    const s = String(text).replace(/[,\s]/g, '');
-    const m = s.match(/^([\d.]+)\s*(亿|万|千|w|k)?/i);
-    if (!m) return null;
-    const n = parseFloat(m[1]);
-    if (!isFinite(n)) return null;
-    const unit = (m[2] || '').toLowerCase();
-    if (unit === '亿') return Math.round(n * 1e8);
-    if (unit === '万' || unit === 'w') return Math.round(n * 1e4);
-    if (unit === '千' || unit === 'k') return Math.round(n * 1e3);
-    return Math.round(n);
-  }
-
   function formatCount(n) {
     if (n == null || !isFinite(n)) return '';
     if (n >= 1e8) return `${(n / 1e8).toFixed(1).replace(/\.0$/, '')}亿`;
@@ -205,7 +206,7 @@
       '.bili-video-card__wrap a[href*="/video/"]',
       '.bili-video-card__cover a[href*="/video/"]',
       'a.bili-cover-card',
-      '.video-card__content > a[href*="/video/"]',
+      '.video-card__content',
       '.pic a.video-awesome-img',
       '.video-page-card-small a[href*="/video/"]',
       '.group\\/cover',
@@ -272,13 +273,11 @@
     const m = href.match(/BV[0-9A-Za-z]{10}/);
     const dom = readDomStats(card);
     if (!m && !dom.play) return null;
-    const nativeStatsOnCover = !!card.querySelector('.bili-cover-card__stats');
     return {
       card,
       cover,
       bvid: m ? m[0] : null,
       dom,
-      nativeStatsOnCover,
       hasNativeDuration:
         !!card.querySelector('.bili-video-card__stats__duration, .video-page-card-small .duration, .bili-cover-card__stats')
     };
@@ -367,7 +366,7 @@
     const invalid = !!(raw && raw.invalid && config.markInvalid);
     if (invalid) items.unshift({ ico: '!', val: '失效', key: 'invalid' });
     if (!items.length && !data.api) {
-      items.push({ ico: '▶', val: dom.play || '—', key: 'play' });
+      items.push({ ico: '', val: dom.play || '···', key: 'loading' });
     }
     // 视频页右侧小卡封面很窄，最多显示两项，避免被裁切
     if (info.card && info.card.classList.contains('video-page-card-small') && items.length > 2) {
@@ -388,7 +387,7 @@
   function renderBadge(info, data) {
     const cover = info.cover;
     if (!cover) return;
-      ensureStyle(cover.getRootNode && cover.getRootNode());
+    ensureStyle(cover.getRootNode && cover.getRootNode());
 
     let badge = cover.querySelector(':scope > .bcs-badge');
     if (!badge) {
@@ -404,10 +403,7 @@
       badge.remove();
       return;
     }
-      // 空间页等自带封面底部统计的卡片，角标自动换到顶部避免重叠
-      let pos = config.position;
-      if (info.nativeStatsOnCover && pos.indexOf('bottom') !== -1) pos = pos.replace('bottom', 'top');
-      badge.dataset.pos = pos;
+    badge.dataset.pos = 'left-top';
     badge.style.opacity = String(config.opacity);
     badge.classList.toggle('bcs-invalid', built.invalid);
     badge.classList.toggle('bcs-loading', !!(config.useApi && info.bvid && !data.api));
@@ -580,65 +576,7 @@
   }
 
   /* =========================================================================
-   * 7. 排序
-   * ======================================================================= */
-  function metricOf(card) {
-    const data = cardData.get(card) || {};
-    const api = data.api && data.api.ok ? data.api : null;
-    const domPlay = data.info ? parseCount(data.info.dom.play) : null;
-    switch (config.sortBy) {
-      case 'view':
-        return api && api.view != null ? api.view : domPlay;
-      case 'like':
-        return api && api.like != null ? api.like : null;
-      case 'ratio':
-        return api && api.view > 0 && api.like != null ? api.like / api.view : null;
-      default:
-        return null;
-    }
-  }
-
-  function applySort() {
-    if (!config.enabled || config.sortBy === 'none') return 0;
-    const groups = new Map();
-      eachRoot((root) => {
-        root.querySelectorAll(CARD_SELECTOR).forEach((card) => {
-          let unit = card;
-          const parent = card.parentElement;
-          if (parent && /(^|\s)col_/.test(parent.className)) unit = parent;
-          const container = unit.parentElement;
-          if (!container) return;
-          if (!groups.has(container)) groups.set(container, []);
-          const list = groups.get(container);
-          if (list.indexOf(unit) === -1) list.push(unit);
-        });
-    });
-
-    let sortedGroups = 0;
-    groups.forEach((units, container) => {
-      if (units.length < 3) return;
-      const scored = units.map((u) => {
-          const card = u.matches(CARD_SELECTOR) ? u : u.querySelector(CARD_SELECTOR);
-        return { unit: u, card, value: card ? metricOf(card) : null };
-      });
-      // 数据缺失的卡片排在最后，而不是放弃整个列表
-      const known = scored.filter((s) => s.value != null);
-      if (known.length < 2) return;
-      scored.sort((a, b) => {
-        const av = a.value == null ? -Infinity : a.value;
-        const bv = b.value == null ? -Infinity : b.value;
-        return bv - av;
-      });
-      const fragment = document.createDocumentFragment();
-      scored.forEach((s) => fragment.appendChild(s.unit));
-      container.appendChild(fragment);
-      sortedGroups += 1;
-    });
-    return sortedGroups;
-  }
-
-  /* =========================================================================
-   * 8. 设置窗口
+   * 7. 设置窗口
    * ======================================================================= */
   const HOST_ID = 'bcs-config-host';
   let modalApi = null;
@@ -683,6 +621,11 @@
     .primary { background: #00a1d6; border-color: #00a1d6; color: #fff; }
     .primary:hover { background: #00b5e5; }
     .hint { color: #9499a0; font-size: 12px; margin-top: 6px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+    .chip {
+      display: inline-block; padding: 2px 9px; border-radius: 999px;
+      background: #f1f3f5; color: #4f5560; font-size: 12px;
+    }
     .status { color: #00a1d6; font-size: 12px; min-height: 16px; }
   `;
 
@@ -705,10 +648,21 @@
           <div class="sub">v${VERSION} · 作者 ${AUTHOR} · 设置保存后生效</div>
 
           <section>
-            <h4>基本</h4>
             <label class="row"><input type="checkbox" data-key="enabled">启用脚本</label>
-            <label class="row"><input type="checkbox" data-key="useApi">接口增强（点赞 / 投币 / 收藏 / 赞播比 / 失效检测）</label>
-            <label class="row"><input type="checkbox" data-key="markInvalid">标记失效视频</label>
+          </section>
+
+          <section>
+            <h4>位置与适配</h4>
+            <div class="inline"><span>角标位置</span><span>封面左上角（固定）</span></div>
+            <div class="chips">
+              <span class="chip">首页</span>
+              <span class="chip">搜索</span>
+              <span class="chip">热门</span>
+              <span class="chip">视频页推荐</span>
+              <span class="chip">UP 主空间</span>
+              <span class="chip">BewlyBewly</span>
+            </div>
+            <div class="hint">所有页面统一显示在封面左上角，并兼容 BewlyBewly 等扩展（含 shadow DOM 与原版首页 iframe）。</div>
           </section>
 
           <section>
@@ -722,35 +676,11 @@
               <label class="row"><input type="checkbox" data-field="ratio">赞播比</label>
               <label class="row"><input type="checkbox" data-field="duration">时长</label>
             </div>
-            <div class="inline"><span>位置</span>
-              <select data-key="position">
-                <option value="left-bottom">左下角</option>
-                <option value="left-top">左上角</option>
-                <option value="right-bottom">右下角</option>
-                <option value="right-top">右上角</option>
-              </select>
-            </div>
             <div class="inline"><span>透明度</span>
               <input type="range" data-key="opacity" min="0.3" max="1" step="0.02">
               <span class="opacity-val"></span>
             </div>
             <div class="hint">时长只在封面本身没有时长时显示，避免和 B 站原生时长重复。</div>
-          </section>
-
-          <section>
-            <h4>排序</h4>
-            <div class="inline"><span>排序依据</span>
-              <select data-key="sortBy">
-                <option value="none">不排序</option>
-                <option value="view">播放量</option>
-                <option value="like">点赞</option>
-                <option value="ratio">赞播比</option>
-              </select>
-            </div>
-            <div class="btns" style="margin-top:6px">
-              <button class="act" type="button" data-act="sort">立即重排当前页</button>
-            </div>
-            <div class="hint">重排只调整卡片顺序，不改变 B 站数据；数据不全的列表会自动跳过。</div>
           </section>
 
           <section>
@@ -795,8 +725,6 @@
       $$('input[data-field]').forEach((el) => {
         el.checked = !!config.fields[el.dataset.field];
       });
-      $('select[data-key="position"]').value = config.position;
-      $('select[data-key="sortBy"]').value = config.sortBy;
       $('input[data-key="opacity"]').value = String(config.opacity);
       opacityVal.textContent = `${Math.round(config.opacity * 100)}%`;
     }
@@ -810,9 +738,11 @@
       $$('input[data-field]').forEach((el) => {
         next.fields[el.dataset.field] = el.checked;
       });
-      next.position = $('select[data-key="position"]').value;
-      next.sortBy = $('select[data-key="sortBy"]').value;
       next.opacity = parseFloat($('input[data-key="opacity"]').value) || DEFAULTS.opacity;
+      next.position = 'left-top';
+      next.useApi = true;
+      next.markInvalid = true;
+      next.cfgVersion = CONFIG_VERSION;
       return next;
     }
 
@@ -851,12 +781,6 @@
           closeConfig();
           return;
         }
-        if (act === 'sort') {
-          commit(collect());
-          const n = applySort();
-          status(n ? `已重排 ${n} 个列表` : '当前页没有可重排的列表');
-          return;
-        }
         if (act === 'rescan') {
           commit(collect());
           scan();
@@ -890,7 +814,7 @@
   }
 
   /* =========================================================================
-   * 9. 启动与监听
+   * 8. 启动与监听
    * ======================================================================= */
   let scanTimer = null;
   function scheduleScan(delay) {
@@ -960,7 +884,6 @@
         return config;
       },
       scan,
-      sort: applySort,
       openConfig,
       toggle() {
         config.enabled = !config.enabled;
