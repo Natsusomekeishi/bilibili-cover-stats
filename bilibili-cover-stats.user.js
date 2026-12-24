@@ -557,8 +557,14 @@
         const card = u.matches('.bili-video-card, .video-card') ? u : u.querySelector('.bili-video-card, .video-card');
         return { unit: u, card, value: card ? metricOf(card) : null };
       });
-      if (scored.some((s) => s.value == null)) return;
-      scored.sort((a, b) => b.value - a.value);
+      // 数据缺失的卡片排在最后，而不是放弃整个列表
+      const known = scored.filter((s) => s.value != null);
+      if (known.length < 2) return;
+      scored.sort((a, b) => {
+        const av = a.value == null ? -Infinity : a.value;
+        const bv = b.value == null ? -Infinity : b.value;
+        return bv - av;
+      });
       const fragment = document.createDocumentFragment();
       scored.forEach((s) => fragment.appendChild(s.unit));
       container.appendChild(fragment);
