@@ -340,6 +340,10 @@
     if (!items.length && !data.api) {
       items.push({ ico: '▶', val: dom.play || '—', key: 'play' });
     }
+    // 视频页右侧小卡封面很窄，最多显示两项，避免被裁切
+    if (info.card && info.card.classList.contains('video-page-card-small') && items.length > 2) {
+      items.length = 2;
+    }
 
     return {
       invalid,
